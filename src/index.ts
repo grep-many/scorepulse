@@ -1,17 +1,29 @@
 import express from "express";
+import http from "http";
 import { matchRouter } from "./routes";
+import { attachWebSocketServer } from "./ws";
 
 const app = express();
-const port = process.env.PORT ?? 8000;
+const PORT = Number(process.env.PORT || 8000);
+const HOST = process.env.HOST || "0.0.0.0";
 
 app.use(express.json());
+
+const server = http.createServer(app);
 
 app.get("/", (req, res) => {
   res.send(`Hello world`);
 });
 
 app.use("/matches", matchRouter);
+const { broadcastMatchCreated } = attachWebSocketServer(server);
+app.locals.broadcastMatchCreated = broadcastMatchCreated;
 
-app.listen(port, () => {
-  console.log(`Server is listening at http://localhost:${port}`);
+server.listen(PORT, HOST, () => {
+  const baseUrl =
+    HOST === "0.0.0.0" ? `http://localhost:${PORT}` : `http://${HOST}:${PORT}`;
+  console.log(`Server is listening at ${baseUrl}`);
+  console.log(
+    `WebSocket Server is listening at ${baseUrl.replace("http", "ws")}/ws`,
+  );
 });

@@ -1,6 +1,18 @@
-import { pgTable, serial, text, integer, timestamp, pgEnum, jsonb } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  serial,
+  text,
+  integer,
+  timestamp,
+  pgEnum,
+  jsonb,
+} from "drizzle-orm/pg-core";
 
-export const matchStatusEnum = pgEnum("match_status", ["scheduled", "live", "finished"]);
+export const matchStatusEnum = pgEnum("match_status", [
+  "scheduled",
+  "live",
+  "finished",
+]);
 
 export const matches = pgTable("matches", {
   id: serial("id").primaryKey(),

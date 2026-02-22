@@ -13,7 +13,7 @@ matchRouter.get("/", async (req, res) => {
   if (!parsed.success)
     return res.status(400).json({
       error: "Invalid query!",
-      details: JSON.stringify(parsed.error),
+      details: parsed.error.issues,
     });
 
   const limit = Math.min(parsed.data.limit ?? 50, MAX_LIMIT);
@@ -37,7 +37,7 @@ matchRouter.post("/", async (req, res) => {
   if (!parsed.success)
     return res.status(400).json({
       error: "Invalid payload!",
-      details: JSON.stringify(parsed.error),
+      details: parsed.error.issues,
     });
 
   const {
@@ -60,6 +60,10 @@ matchRouter.post("/", async (req, res) => {
         status,
       })
       .returning();
+
+    if (res.app.locals.broadcastMatchCreated) {
+      res.app.locals.broadcastMatchCreated(event);
+    }
 
     return res.status(201).json({ data: event });
   } catch (err) {
