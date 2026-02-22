@@ -9,7 +9,7 @@ import { desc, eq } from "drizzle-orm";
 
 const MAX_LIMIT = 100;
 
-export const commentaryRouter = Router();
+export const commentaryRouter = Router({mergeParams:true});
 
 commentaryRouter.get("/", async (req: Request, res: Response) => {
   const paramsResult = matchIdParamSchema.safeParse(req.params);
@@ -29,8 +29,8 @@ commentaryRouter.get("/", async (req: Request, res: Response) => {
 
   try {
     const { id: matchId } = paramsResult.data;
-    const { limit = 10 } = queryResult.data;
-    const safeLimit = Math.min(limit, MAX_LIMIT);
+    const { limit } = queryResult.data;
+    const safeLimit = Math.min(limit ?? 50, MAX_LIMIT);
 
     const results = await db
       .select()
