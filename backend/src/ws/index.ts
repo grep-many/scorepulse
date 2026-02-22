@@ -1,33 +1,35 @@
 import { Server } from "http";
-import { WebSocket, WebSocketServer } from "ws";
-import { Request } from "express";
+import { WebSocket, WebSocketServer, RawData } from "ws";
 import { wsArcJet } from "../arcjet";
 import { Socket } from "net";
 
 type HeartbeatSocket = WebSocket & {
-  isAlive?: boolean;
-  subscriptions?: Set<number>;
+  isAlive: boolean;
+  subscriptions: Set<number>;
 };
 
-const matchSubscribers = new Map();
+const matchSubscribers = new Map<number, Set<HeartbeatSocket>>();
 
 function subscribe(matchId: number, socket: HeartbeatSocket) {
   if (!matchSubscribers.has(matchId)) {
     matchSubscribers.set(matchId, new Set());
   }
-  matchSubscribers.get(matchId).add(socket);
+
+  matchSubscribers.get(matchId)!.add(socket);
 }
 
 function unsubscribe(matchId: number, socket: HeartbeatSocket) {
   const subscribers = matchSubscribers.get(matchId);
   if (!subscribers) return;
+
   subscribers.delete(socket);
+
   if (subscribers.size === 0) {
     matchSubscribers.delete(matchId);
   }
 }
 
-function cleanupSubscription(socket: Required<HeartbeatSocket>) {
+function cleanupSubscription(socket: HeartbeatSocket) {
   for (const matchId of socket.subscriptions) {
     unsubscribe(matchId, socket);
   }
@@ -39,17 +41,21 @@ function sendJson(socket: WebSocket, payload: unknown) {
 }
 
 function broadcastToAll(wss: WebSocketServer, payload: unknown) {
+  const message = JSON.stringify(payload);
+
   for (const client of wss.clients) {
-    if (client.readyState !== WebSocket.OPEN) continue;
-    client.send(JSON.stringify(payload));
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(message);
+    }
   }
 }
 
 function broadcastToMatch(matchId: number, payload: unknown) {
   const subscribers = matchSubscribers.get(matchId);
-
   if (!subscribers || subscribers.size === 0) return;
+
   const message = JSON.stringify(payload);
+
   for (const client of subscribers) {
     if (client.readyState === WebSocket.OPEN) {
       client.send(message);
@@ -57,18 +63,19 @@ function broadcastToMatch(matchId: number, payload: unknown) {
   }
 }
 
-function handleMessage(socket: Required<HeartbeatSocket>, data: [unknown]) {
-  let message;
+function handleMessage(socket: HeartbeatSocket, data: RawData) {
+  let message: any;
+
   try {
     message = JSON.parse(data.toString());
-  } catch (error) {
+  } catch {
     return sendJson(socket, { type: "error", message: "Invalid JSON" });
   }
 
   if (message?.type === "subscribe" && Number.isInteger(message.matchId)) {
     subscribe(message.matchId, socket);
     socket.subscriptions.add(message.matchId);
-    return sendJson(socket, { type: "subscribe", matchId: message.matchId });
+    return sendJson(socket, { type: "subscribed", matchId: message.matchId });
   }
 
   if (message?.type === "unsubscribe" && Number.isInteger(message.matchId)) {
@@ -76,20 +83,19 @@ function handleMessage(socket: Required<HeartbeatSocket>, data: [unknown]) {
     socket.subscriptions.delete(message.matchId);
     return sendJson(socket, { type: "unsubscribed", matchId: message.matchId });
   }
-  unsubscribe(message.matchId, socket);
-  return socket.subscriptions.delete(message.matchId);
 }
 
 export function attachWebSocketServer(server: Server) {
   const wss = new WebSocketServer({
-    server,
-    path: "/ws",
+    noServer: true,
     maxPayload: 1024 * 1024,
   });
 
-  server.on("upgrade", async (req: Request, socket: Socket, head: Buffer) => {
-    const { pathname } = new URL(req.url, `http://${req.headers.host}`);
+  server.on("upgrade", async (req: any, socket: Socket, head: Buffer) => {
+    const { pathname } = new URL(req.url!, `http://${req.headers.host}`);
+
     if (pathname !== "/ws") return;
+
     if (wsArcJet) {
       try {
         const decision = await wsArcJet.protect(req);
@@ -106,56 +112,73 @@ export function attachWebSocketServer(server: Server) {
       } catch (e) {
         console.error("WS upgrade protection error", e);
         socket.write("HTTP/1.1 500 Internal Server Error\r\n\r\n");
-        return socket.destroy();
+        socket.destroy();
+        return;
       }
     }
-    // wss.handleUpgrade(req, socket, head, (ws) => {
-    //   wss.emit("connection", ws, req);
-    // });
+
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit("connection", ws, req);
+    });
   });
 
-  wss.on("connection", async (socket: Required<HeartbeatSocket>) => {
-    socket.isAlive = true;
+  wss.on("connection", (socket: WebSocket) => {
+    const ws = socket as HeartbeatSocket;
 
-    socket.on("pong", () => {
-      socket.isAlive = true;
+    ws.isAlive = true;
+    ws.subscriptions = new Set();
+
+    ws.on("pong", () => {
+      ws.isAlive = true;
     });
 
-    socket.subscriptions = new Set();
+    sendJson(ws, { type: "welcome" });
 
-    sendJson(socket, { type: "welcome" });
-
-    socket.on("message", (data: [unknown]) => {
-      handleMessage(socket, data);
+    ws.on("message", (data: RawData) => {
+      handleMessage(ws, data);
     });
 
-    socket.on("close", () => {
-      cleanupSubscription(socket);
+    ws.on("close", () => {
+      cleanupSubscription(ws);
     });
 
-    socket.on("error", (error) => {
-      socket.isAlive = false;
-      console.error(error);
-      socket.terminate();
+    ws.on("error", (err) => {
+      console.error(err);
+      ws.terminate();
     });
   });
 
   const interval = setInterval(() => {
-    wss.clients.forEach((client: HeartbeatSocket) => {
-      if (client.isAlive === false) return client.terminate();
-      client.isAlive = false;
-      client.ping();
+    wss.clients.forEach((client) => {
+      const ws = client as HeartbeatSocket;
+
+      if (!ws.isAlive) {
+        return ws.terminate();
+      }
+
+      ws.isAlive = false;
+      ws.ping();
     });
   }, 30000);
 
   wss.on("close", () => clearInterval(interval));
 
   function broadcastMatchCreated(match: unknown) {
-    broadcastToAll(wss, { type: "match_created", data: match });
-  }
-  function broadcastCommentary(matchId: number, comment: [unknown]) {
-    broadcastToMatch(matchId, { type: "commentary", data: comment });
+    broadcastToAll(wss, {
+      type: "match_created",
+      data: match,
+    });
   }
 
-  return { broadcastMatchCreated, broadcastCommentary };
+  function broadcastCommentary(matchId: number, comment: unknown) {
+    broadcastToMatch(matchId, {
+      type: "commentary",
+      data: comment,
+    });
+  }
+
+  return {
+    broadcastMatchCreated,
+    broadcastCommentary,
+  };
 }

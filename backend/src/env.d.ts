@@ -8,5 +8,6 @@ declare namespace NodeJS {
     ARCJET_KEY: string;
     ARCJET_ENV: "development" | "production";
     ARCJET_MODE: "DRY_RUN" | "LIVE";
+    FRONTEND_URL:string
   }
 }
