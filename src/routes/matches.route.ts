@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Request, Response, Router } from "express";
 import { createMatchSchema, listMatchesQuerySchema } from "../validation";
 import { db, matches } from "../db";
 import { getMatchStatus } from "../utils";
@@ -8,7 +8,7 @@ const MAX_LIMIT = 100;
 
 export const matchRouter = Router();
 
-matchRouter.get("/", async (req, res) => {
+matchRouter.get("/", async (req: Request, res: Response) => {
   const parsed = listMatchesQuerySchema.safeParse(req.query);
   if (!parsed.success)
     return res.status(400).json({
@@ -32,7 +32,7 @@ matchRouter.get("/", async (req, res) => {
   }
 });
 
-matchRouter.post("/", async (req, res) => {
+matchRouter.post("/", async (req: Request, res: Response) => {
   const parsed = createMatchSchema.safeParse(req.body);
   if (!parsed.success)
     return res.status(400).json({
@@ -60,15 +60,18 @@ matchRouter.post("/", async (req, res) => {
         status,
       })
       .returning();
+    const broadcastMatchCreated = res.app.locals.broadcastMatchCreated;
 
-    if (res.app.locals.broadcastMatchCreated) {
-      res.app.locals.broadcastMatchCreated(event);
+    if (broadcastMatchCreated) {
+      broadcastMatchCreated(event);
     }
 
     return res.status(201).json({ data: event });
-  } catch (err) {
-    return res
-      .status(500)
-      .json({ error: "Failed to create match!", details: JSON.stringify(err) });
+  } catch (error) {
+    console.error("Failed to create match!", error);
+    return res.status(500).json({
+      error: "Failed to create match!",
+      details: JSON.stringify(error),
+    });
   }
 });

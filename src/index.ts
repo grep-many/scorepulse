@@ -1,6 +1,6 @@
 import express from "express";
 import http from "http";
-import { matchRouter } from "./routes";
+import { commentaryRouter, matchRouter } from "./routes";
 import { attachWebSocketServer } from "./ws";
 import { securityMiddleware } from "./arcjet";
 
@@ -19,8 +19,10 @@ app.get("/", (req, res) => {
 app.use(securityMiddleware());
 
 app.use("/matches", matchRouter);
-const { broadcastMatchCreated } = attachWebSocketServer(server);
-app.locals.broadcastMatchCreated = broadcastMatchCreated;
+app.use("/matches/:id/commentary", commentaryRouter);
+
+const { broadcastMatchCreated,broadcastCommentary } = attachWebSocketServer(server);
+app.locals = { broadcastMatchCreated, broadcastCommentary };
 
 server.listen(PORT, HOST, () => {
   const baseUrl =
