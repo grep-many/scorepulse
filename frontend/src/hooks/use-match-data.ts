@@ -2,20 +2,38 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMatchCommentary, fetchMatches } from "@/services";
 import { useWebSocket } from "@/hooks";
 
-interface UseMatchData {
+/**
+ * 1. Unified Interface Definitions
+ * This fixes the 'Cannot find name UseMatchData' error.
+ */
+export interface UseMatchData {
   matches: Match[];
   isLoading: boolean;
   error: string | null;
   commentary: Commentary[];
   isCommentaryLoading: boolean;
   wsError: string | null;
-  status: ReturnType<typeof useWebSocket>["status"];
+  status:
+    | "disconnected"
+    | "connecting"
+    | "reconnecting"
+    | "connected"
+    | "error";
   activeMatchId: string | number | null;
   newMatchesCount: number;
   dismissNewMatches: () => void;
   watchMatch: (id: string | number) => void;
   unwatchMatch: (id: string | number) => void;
   reloadMatches: () => void;
+}
+
+// Unified WS message type to prevent type-name collisions
+interface WSMessage {
+  type: string;
+  matchId?: string | number;
+  data?: any;
+  code?: number;
+  message?: string;
 }
 
 export const useMatchData = (): UseMatchData => {
@@ -29,6 +47,7 @@ export const useMatchData = (): UseMatchData => {
     null,
   );
   const [newMatchesCount, setNewMatchesCount] = useState(0);
+
   const latestMatchIdRef = useRef<string | number | null>(null);
   const subscribedMatchIdsRef = useRef(new Set<string>());
   const hasLoadedRef = useRef(false);
@@ -37,53 +56,42 @@ export const useMatchData = (): UseMatchData => {
     null,
   );
 
+  /**
+   * FIX: Stable Handler
+   * Functional updates ensure we don't need 'matches' as a dependency.
+   */
   const handleWSMessage = useCallback((msg: WSMessage) => {
     switch (msg.type) {
       case "score_update":
-        if (!subscribedMatchIdsRef.current.has(String(msg.matchId))) {
-          return;
-        }
+        if (!subscribedMatchIdsRef.current.has(String(msg.matchId))) return;
         setMatches((prevMatches) =>
-          prevMatches.map((m) => {
-            // Loose equality check for ID (string vs number)
-            // eslint-disable-next-line eqeqeq
-            if (m.id == msg.matchId) {
-              return {
-                ...m,
-                homeScore: msg.data.homeScore,
-                awayScore: msg.data.awayScore,
-              };
-            }
-            return m;
-          }),
+          prevMatches.map((m) =>
+            String(m.id) === String(msg.matchId)
+              ? {
+                  ...m,
+                  homeScore: msg.data.homeScore,
+                  awayScore: msg.data.awayScore,
+                }
+              : m,
+          ),
         );
         break;
-      case "commentary": {
+
+      case "commentary":
         if (
-          latestMatchIdRef.current == null ||
-          msg.data.matchId != latestMatchIdRef.current
+          latestMatchIdRef.current != null &&
+          String(msg.data.matchId) === String(latestMatchIdRef.current)
         ) {
-          return;
+          const normalized = {
+            ...msg.data,
+            createdAt: msg.data.createdAt ?? new Date().toISOString(),
+          };
+          setCommentary((prev) => [normalized, ...prev]);
         }
-        const normalized = {
-          ...msg.data,
-          createdAt: msg.data.createdAt ?? new Date().toISOString(),
-        };
-        setCommentary((prev) => [normalized, ...prev]);
         break;
-      }
+
       case "error":
-        setWsError(`${msg.code}: ${msg.message}`);
-        break;
-      case "subscribed":
-      case "unsubscribed":
-      case "subscribed_all":
-      case "unsubscribed_all":
-      case "subscriptions":
-      case "welcome":
-      case "pong":
-        break;
-      default:
+        setWsError(`${msg.code ?? "Error"}: ${msg.message ?? "Unknown"}`);
         break;
     }
   }, []);
@@ -91,10 +99,26 @@ export const useMatchData = (): UseMatchData => {
   const { status, connectGlobal, subscribeMatch, unsubscribeMatch } =
     useWebSocket(handleWSMessage);
 
+  /**
+   * FIX: Firefox Handshake Guard
+   * Delaying the connection prevents the "Interrupted while loading" error.
+   */
+  useEffect(() => {
+    let isMounted = true;
+    const timer = setTimeout(() => {
+      if (isMounted) {
+        connectGlobal();
+      }
+    }, 250); // 250ms allows the browser thread to settle
+
+    return () => {
+      isMounted = false;
+      clearTimeout(timer);
+    };
+  }, [connectGlobal]);
+
   const loadMatches = useCallback(async () => {
-    if (!hasLoadedRef.current) {
-      setIsLoading(true);
-    }
+    if (!hasLoadedRef.current) setIsLoading(true);
     setError(null);
     try {
       const data = await fetchMatches(100);
@@ -102,6 +126,7 @@ export const useMatchData = (): UseMatchData => {
       const nextMatchIds = new Set(
         nextMatches.map((match) => String(match.id)),
       );
+
       setMatches((prevMatches) => {
         const prevById = new Map(
           prevMatches.map((match) => [String(match.id), match]),
@@ -109,7 +134,7 @@ export const useMatchData = (): UseMatchData => {
         return nextMatches.map((match) => {
           const matchId = String(match.id);
           const prev = prevById.get(matchId);
-          if (prev && !subscribedMatchIdsRef.current.has(matchId)) {
+          if (prev && subscribedMatchIdsRef.current.has(matchId)) {
             return {
               ...match,
               homeScore: prev.homeScore,
@@ -119,118 +144,62 @@ export const useMatchData = (): UseMatchData => {
           return match;
         });
       });
+
       if (knownMatchIdsRef.current.size > 0) {
         let newCount = 0;
-        nextMatchIds.forEach((matchId) => {
-          if (!knownMatchIdsRef.current.has(matchId)) {
-            newCount += 1;
-          }
+        nextMatchIds.forEach((id) => {
+          if (!knownMatchIdsRef.current.has(id)) newCount++;
         });
         if (newCount > 0) {
           setNewMatchesCount((prev) => prev + newCount);
-          if (newMatchesTimeoutRef.current) {
+          if (newMatchesTimeoutRef.current)
             clearTimeout(newMatchesTimeoutRef.current);
-          }
-          newMatchesTimeoutRef.current = setTimeout(() => {
-            setNewMatchesCount(0);
-            newMatchesTimeoutRef.current = null;
-          }, 5000);
+          newMatchesTimeoutRef.current = setTimeout(
+            () => setNewMatchesCount(0),
+            5000,
+          );
         }
       }
       knownMatchIdsRef.current = nextMatchIds;
-
-      nextMatches.forEach((match) => {
-        const matchId = String(match.id);
-        if (
-          subscribedMatchIdsRef.current.has(matchId) &&
-          match.status.toLowerCase() === "finished"
-        ) {
-          subscribedMatchIdsRef.current.delete(matchId);
-          unsubscribeMatch(match.id);
-          if (latestMatchIdRef.current == match.id) {
-            setActiveMatchId(null);
-            latestMatchIdRef.current = null;
-            setCommentary([]);
-            setIsCommentaryLoading(false);
-          }
-        }
-      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to load matches";
-      setError(msg);
+      setError(err instanceof Error ? err.message : "Failed to load matches");
     } finally {
-      if (!hasLoadedRef.current) {
-        setIsLoading(false);
-        hasLoadedRef.current = true;
-      }
+      setIsLoading(false);
+      hasLoadedRef.current = true;
     }
-  }, [unsubscribeMatch]);
+  }, []);
 
   useEffect(() => {
     loadMatches();
-  }, [loadMatches]);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      loadMatches();
-    }, 5000);
+    const interval = setInterval(loadMatches, 5000);
     return () => clearInterval(interval);
   }, [loadMatches]);
 
   useEffect(() => {
-    connectGlobal();
-  }, [connectGlobal]);
-
-  useEffect(() => {
     latestMatchIdRef.current = activeMatchId;
   }, [activeMatchId]);
-
-  useEffect(() => {
-    return () => {
-      if (newMatchesTimeoutRef.current) {
-        clearTimeout(newMatchesTimeoutRef.current);
-      }
-    };
-  }, []);
-
-  const dismissNewMatches = useCallback(() => {
-    if (newMatchesTimeoutRef.current) {
-      clearTimeout(newMatchesTimeoutRef.current);
-      newMatchesTimeoutRef.current = null;
-    }
-    setNewMatchesCount(0);
-  }, []);
 
   const watchMatch = useCallback(
     (id: string | number) => {
       setCommentary([]);
       setIsCommentaryLoading(true);
       setWsError(null);
-      latestMatchIdRef.current = id;
+
       if (activeMatchId != null && activeMatchId != id) {
-        const previousId = String(activeMatchId);
-        subscribedMatchIdsRef.current.delete(previousId);
+        subscribedMatchIdsRef.current.delete(String(activeMatchId));
         unsubscribeMatch(activeMatchId);
       }
+
       setActiveMatchId(id);
-      const matchId = String(id);
-      subscribedMatchIdsRef.current.add(matchId);
+      subscribedMatchIdsRef.current.add(String(id));
       subscribeMatch(id);
+
       fetchMatchCommentary(id)
         .then((data) => {
-          if (latestMatchIdRef.current == id) {
-            setCommentary(data.data || []);
-          }
-        })
-        .catch(() => {
-          if (latestMatchIdRef.current == id) {
-            setCommentary([]);
-          }
+          if (latestMatchIdRef.current == id) setCommentary(data.data || []);
         })
         .finally(() => {
-          if (latestMatchIdRef.current == id) {
-            setIsCommentaryLoading(false);
-          }
+          if (latestMatchIdRef.current == id) setIsCommentaryLoading(false);
         });
     },
     [activeMatchId, subscribeMatch, unsubscribeMatch],
@@ -239,17 +208,20 @@ export const useMatchData = (): UseMatchData => {
   const unwatchMatch = useCallback(
     (id: string | number) => {
       unsubscribeMatch(id);
-      const matchId = String(id);
-      subscribedMatchIdsRef.current.delete(matchId);
+      subscribedMatchIdsRef.current.delete(String(id));
       if (activeMatchId == id) {
         setActiveMatchId(null);
-        latestMatchIdRef.current = null;
         setCommentary([]);
-        setIsCommentaryLoading(false);
       }
     },
     [activeMatchId, unsubscribeMatch],
   );
+
+  const dismissNewMatches = useCallback(() => {
+    if (newMatchesTimeoutRef.current)
+      clearTimeout(newMatchesTimeoutRef.current);
+    setNewMatchesCount(0);
+  }, []);
 
   return {
     matches,

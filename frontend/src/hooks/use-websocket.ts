@@ -5,6 +5,18 @@ import {
   MAX_RECONNECT_DELAY,
 } from "@/constants";
 
+type ConnectionStatus =
+  | "disconnected"
+  | "connecting"
+  | "reconnecting"
+  | "connected"
+  | "error";
+interface WSMessage {
+  type: string;
+  matchId?: string | number;
+  [key: string]: any;
+}
+
 interface UseWebSocketReturn {
   status: ConnectionStatus;
   connectGlobal: () => void;
@@ -24,6 +36,14 @@ export const useWebSocket = (
   const isIntentionalClose = useRef(false);
   const subscribedMatchIdsRef = useRef(new Set<string>());
 
+  // FIX 1: Use a Ref for the message callback.
+  // This prevents the WebSocket from resetting if the parent component
+  // passes an anonymous function that changes on every render.
+  const onMessageRef = useRef(onMessage);
+  useEffect(() => {
+    onMessageRef.current = onMessage;
+  }, [onMessage]);
+
   const normalizeId = (matchId: string | number) => String(matchId);
 
   const sendMessage = useCallback(
@@ -35,27 +55,36 @@ export const useWebSocket = (
     [],
   );
 
-  // Core connect function
   const initConnection = useCallback(() => {
-    // Cleanup previous connection
-    if (ws.current) {
-      isIntentionalClose.current = true;
-      ws.current.close();
+    // FIX 2: Guard against duplicate connections.
+    // If we're already connecting or open, do nothing.
+    if (
+      ws.current &&
+      (ws.current.readyState === WebSocket.CONNECTING ||
+        ws.current.readyState === WebSocket.OPEN)
+    ) {
+      return;
+    }
+
+    // Clear any existing reconnect timers
+    if (reconnectTimeout.current) {
+      clearTimeout(reconnectTimeout.current);
+      reconnectTimeout.current = null;
     }
 
     setStatus(reconnectAttempts.current > 0 ? "reconnecting" : "connecting");
     isIntentionalClose.current = false;
 
-    // Construct URL
-    const socketUrl = `${WS_BASE_URL}?all=1`;
-
     try {
-      const socket = new WebSocket(socketUrl);
+      const socket = new WebSocket(WS_BASE_URL);
       ws.current = socket;
 
       socket.onopen = () => {
+        console.log("[WebSocket] Connected successfully");
         setStatus("connected");
         reconnectAttempts.current = 0;
+
+        // Re-subscribe to matches if we were disconnected
         if (subscribedMatchIdsRef.current.size > 0) {
           socket.send(
             JSON.stringify({
@@ -64,36 +93,34 @@ export const useWebSocket = (
             }),
           );
         }
-        console.log("[WebSocket] Connected successfully");
       };
 
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          onMessage(data);
+          // Use the Ref here so the closure always has the latest logic
+          onMessageRef.current(data);
         } catch (e) {
           console.error("[WebSocket] Failed to parse message:", e);
         }
       };
 
       socket.onerror = () => {
-        // WebSocket error events are generic in browsers and don't contain descriptive messages.
-        // We log it to indicate an issue occurred.
         console.warn("[WebSocket] Connection error occurred");
-
-        // Only set error status if we were connected; otherwise let onclose handle it
         if (ws.current?.readyState === WebSocket.OPEN) {
           setStatus("error");
         }
       };
 
       socket.onclose = (event) => {
+        // Clear the ref so initConnection knows the slot is empty
+        ws.current = null;
+
         if (!isIntentionalClose.current) {
           setStatus("disconnected");
 
-          // Exponential backoff for real reconnection attempts
           const delay = Math.min(
-            INITIAL_RECONNECT_DELAY * 2 ** reconnectAttempts.current,
+            INITIAL_RECONNECT_DELAY * Math.pow(2, reconnectAttempts.current),
             MAX_RECONNECT_DELAY,
           );
 
@@ -106,27 +133,18 @@ export const useWebSocket = (
             initConnection();
           }, delay);
         } else {
-          // If closed intentionally, just set status
           setStatus("disconnected");
         }
       };
     } catch (e) {
+      ws.current = null;
       console.error("[WebSocket] Connection creation failed:", e);
       setStatus("error");
     }
-  }, [onMessage]);
+  }, []); // Dependencies are now empty because we use Refs for changing values.
 
-  // Public connect method
   const connectGlobal = useCallback(() => {
-    if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
     reconnectAttempts.current = 0;
-    if (
-      ws.current &&
-      (ws.current.readyState === WebSocket.OPEN ||
-        ws.current.readyState === WebSocket.CONNECTING)
-    ) {
-      return;
-    }
     initConnection();
   }, [initConnection]);
 
@@ -134,7 +152,7 @@ export const useWebSocket = (
     (matchId: string | number) => {
       const normalized = normalizeId(matchId);
       subscribedMatchIdsRef.current.add(normalized);
-      sendMessage({ type: "subscribe", matchId });
+      sendMessage({ type: "subscribe", matchId: Number(normalized) });
     },
     [sendMessage],
   );
@@ -143,32 +161,30 @@ export const useWebSocket = (
     (matchId: string | number) => {
       const normalized = normalizeId(matchId);
       subscribedMatchIdsRef.current.delete(normalized);
-      sendMessage({ type: "unsubscribe", matchId });
+      sendMessage({ type: "unsubscribe", matchId: Number(normalized) });
     },
     [sendMessage],
   );
 
-  // Public disconnect method
   const disconnect = useCallback(() => {
     isIntentionalClose.current = true;
-
     if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
 
     if (ws.current) {
       ws.current.close();
       ws.current = null;
     }
-
     setStatus("disconnected");
   }, []);
 
-  // Cleanup on unmount
   useEffect(() => {
     return () => {
+      // Cleanup: Ensure the socket is destroyed when the component unmounts
       isIntentionalClose.current = true;
       if (reconnectTimeout.current) clearTimeout(reconnectTimeout.current);
       if (ws.current) {
         ws.current.close();
+        ws.current = null;
       }
     };
   }, []);
