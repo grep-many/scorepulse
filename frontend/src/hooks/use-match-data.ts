@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchMatchCommentary, fetchMatches } from "@/services";
-import { useWebSocket } from "./use-websocket";
+import { useWebSocket } from "@/hooks";
 
 interface UseMatchData {
   matches: Match[];
