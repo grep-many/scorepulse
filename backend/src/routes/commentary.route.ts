@@ -9,7 +9,7 @@ import { desc, eq } from "drizzle-orm";
 
 const MAX_LIMIT = 100;
 
-export const commentaryRouter = Router({mergeParams:true});
+export const commentaryRouter = Router({ mergeParams: true });
 
 commentaryRouter.get("/", async (req: Request, res: Response) => {
   const paramsResult = matchIdParamSchema.safeParse(req.params);

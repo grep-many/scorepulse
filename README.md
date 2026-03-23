@@ -6,6 +6,7 @@
 ![Express](https://img.shields.io/badge/Express-5.x-000000)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Database-336791)
 ![WebSocket](https://img.shields.io/badge/WebSocket-ws-010101)
+![Arcjet](https://img.shields.io/badge/Arcjet-Security-yellow)
 
 A full-stack demo for live match listings and real-time commentary updates.
 
@@ -58,6 +59,14 @@ A full-stack demo for live match listings and real-time commentary updates.
 - Prettier
 - tsx (dev runner)
 
+## Validation
+
+- Zod
+
+## CI / CD
+
+- GitHub Actions (Pages + Render deploy hook)
+
 ---
 
 # Architecture Overview 🏗️
@@ -79,6 +88,8 @@ graph TD
 
 ```
 .
+├─ .github/
+│  └─ workflows/
 ├─ backend/
 │  ├─ src/
 │  ├─ data/
@@ -88,6 +99,7 @@ graph TD
 │  ├─ src/
 │  ├─ public/
 │  └─ package.json
+├─ preview/
 └─ README.md
 ```
 
@@ -95,6 +107,7 @@ graph TD
 - `backend/data/` Sample seed data used by the seed script.
 - `backend/drizzle/` Drizzle migrations.
 - `frontend/` React UI with hooks, components, and API clients.
+- `preview/` Screenshot assets for the README.
 
 ---
 
@@ -142,6 +155,15 @@ Purpose: REST client for `/matches` and `/matches/:id/commentary`.
 
 **`frontend/src/constants/env.ts`**  
 Purpose: Maps Vite env vars to runtime constants.
+
+**`frontend/vite.config.ts`**  
+Purpose: Vite config with `BASE_PATH` support for GitHub Pages and path aliases.
+
+**`.github/workflows/frontend-pages.yml`**  
+Purpose: Builds and deploys the frontend to GitHub Pages.
+
+**`.github/workflows/backend-render.yml`**  
+Purpose: Triggers a Render deploy hook on backend changes.
 
 ---
 
@@ -233,6 +255,13 @@ npm run seed
 
 ---
 
+# Deployment 🚀
+
+- Frontend: GitHub Pages via `.github/workflows/frontend-pages.yml` (requires `VITE_API_BASE_URL` and `VITE_WS_BASE_URL` as repo vars or secrets).
+- Backend: Render deploy hook via `.github/workflows/backend-render.yml` (requires `RENDER_DEPLOY_HOOK_URL` secret).
+
+---
+
 # Configuration 🔧
 
 Backend environment variables (`backend/.env`):
@@ -289,4 +318,4 @@ Frontend environment variables (`frontend/.env`):
 
 # License 📄
 
-MIT License
+MIT License. See [![License: MIT](https://img.shields.io/badge/License-MIT-2EA44F.svg)](./LICENSE).

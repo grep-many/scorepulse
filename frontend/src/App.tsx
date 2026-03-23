@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useMatchData } from "@/hooks";
-import { MatchCard , LiveFeed , StatusIndicator } from "@/components";
+import { MatchCard, LiveFeed, StatusIndicator } from "@/components";
 import { API_BASE_URL, WS_BASE_URL } from "./constants";
 
 const App: React.FC = () => {

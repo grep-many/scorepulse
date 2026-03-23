@@ -16,6 +16,6 @@
 
 @layer base {
   body {
-    @apply bg-[#fafafa] text-brand-dark;
+    @apply text-brand-dark bg-[#fafafa];
   }
 }
